@@ -44,8 +44,8 @@ func TestInspectPostgresTxReadsDetailsWithoutFinishingTransaction(t *testing.T) 
 	}
 	orders := findTable(t, snapshot, "custom_orders")
 	legacy := findTable(t, snapshot, "legacy_events")
-	if !orders.Observed || !orders.Registered || legacy.Observed || legacy.Registered {
-		t.Fatalf("table scope/annotations changed: orders=%+v legacy=%+v", orders, legacy)
+	if !orders.Observed || legacy.Observed {
+		t.Fatalf("unexpected table observations: orders=%+v legacy=%+v", orders, legacy)
 	}
 
 	want := &PostgresDetails{

@@ -27,13 +27,6 @@ const (
 	maxTablesPerInspect = 256
 )
 
-// TableSpec identifies a physical table. Registered is a caller-supplied
-// annotation copied to the result.
-type TableSpec struct {
-	Name       string `json:"name"`
-	Registered bool   `json:"registered"`
-}
-
 // Snapshot is a canonically ordered observation, not an adoption manifest or a
 // readiness decision. Missing catalog rows mean NotObserved, not proven absent.
 // No timestamp is included, so equivalent observations serialize identically.
@@ -65,7 +58,6 @@ type Store struct {
 
 type Table struct {
 	Name        string       `json:"name"`
-	Registered  bool         `json:"registered"`
 	Observed    bool         `json:"observed"`
 	Kind        *string      `json:"kind"`
 	Columns     []Column     `json:"columns"`
@@ -178,19 +170,19 @@ var (
 	dmTableIdent     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]{0,127}$`)
 )
 
-func validateTables(tables []TableSpec, ident *regexp.Regexp) error {
-	if len(tables) == 0 || len(tables) > maxTablesPerInspect {
+func validateTableNames(tableNames []string, ident *regexp.Regexp) error {
+	if len(tableNames) == 0 || len(tableNames) > maxTablesPerInspect {
 		return failure(InvalidInput, "tables")
 	}
-	seen := make(map[string]struct{}, len(tables))
-	for _, spec := range tables {
-		if !ident.MatchString(spec.Name) {
+	seen := make(map[string]struct{}, len(tableNames))
+	for _, name := range tableNames {
+		if !ident.MatchString(name) {
 			return failure(InvalidInput, "tables")
 		}
-		if _, exists := seen[spec.Name]; exists {
+		if _, exists := seen[name]; exists {
 			return failure(InvalidInput, "tables")
 		}
-		seen[spec.Name] = struct{}{}
+		seen[name] = struct{}{}
 	}
 	return nil
 }
@@ -203,7 +195,7 @@ func validateTables(tables []TableSpec, ident *regexp.Regexp) error {
 // 256 tables per call, and an 8 MiB metadata budget bound collection. The
 // result cannot be transactionally consistent with concurrent DDL because this
 // diagnostic operation acquires no schema guard.
-func Inspect(ctx context.Context, db *sql.DB, dialect Dialect, namespace string, tables []TableSpec) (snapshot *Snapshot, err error) {
+func Inspect(ctx context.Context, db *sql.DB, dialect Dialect, namespace string, tableNames []string) (snapshot *Snapshot, err error) {
 	if ctx == nil || db == nil {
 		return nil, failure(InvalidInput, "input")
 	}
@@ -219,7 +211,7 @@ func Inspect(ctx context.Context, db *sql.DB, dialect Dialect, namespace string,
 	if !namespaceIdent.MatchString(namespace) {
 		return nil, failure(InvalidInput, "namespace")
 	}
-	if err := validateTables(tables, tableIdent); err != nil {
+	if err := validateTableNames(tableNames, tableIdent); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
@@ -233,7 +225,7 @@ func Inspect(ctx context.Context, db *sql.DB, dialect Dialect, namespace string,
 			snapshot, err = nil, databaseFailure(ctx, "connection_close", closeErr)
 		}
 	}()
-	return newCapture(ctx, conn, dialect, namespace, tables).inspect(false)
+	return newCapture(ctx, conn, dialect, namespace, tableNames).inspect(false)
 }
 
 type catalogQueryer interface {
@@ -264,23 +256,21 @@ type capture struct {
 	bytes    int
 }
 
-func newCapture(ctx context.Context, conn catalogQueryer, dialect Dialect, namespace string, tables []TableSpec) *capture {
+func newCapture(ctx context.Context, conn catalogQueryer, dialect Dialect, namespace string, tableNames []string) *capture {
 	s := &Snapshot{
 		Dialect:     dialect,
 		Namespace:   Namespace{Name: namespace},
 		Consistency: "unguarded_multi_statement_observation",
 		Visibility:  "catalog_visibility_not_qualified",
 		Unsupported: []string{},
-		Tables:      make([]Table, 0, len(tables)),
+		Tables:      make([]Table, len(tableNames)),
 	}
-	for _, spec := range tables {
-		s.Tables = append(s.Tables, Table{Name: spec.Name, Registered: spec.Registered})
-	}
-	c := &capture{ctx: ctx, conn: conn, snapshot: s, tables: make(map[string]*Table, len(s.Tables))}
-	for i := range s.Tables {
+	c := &capture{ctx: ctx, conn: conn, snapshot: s, tables: make(map[string]*Table, len(tableNames))}
+	for i, name := range tableNames {
 		table := &s.Tables[i]
+		table.Name = name
 		table.Columns, table.Indexes, table.Constraints = []Column{}, []Index{}, []Constraint{}
-		c.tables[table.Name] = table
+		c.tables[name] = table
 	}
 	return c
 }

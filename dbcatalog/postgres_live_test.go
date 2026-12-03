@@ -57,18 +57,18 @@ func TestInspectPostgresLiveIgnoresSequenceInTableScope(t *testing.T) {
 		t.Fatalf("create standalone sequence: %v", err)
 	}
 
-	scope := []dbcatalog.TableSpec{{Name: orders, Registered: true}, {Name: optional}}
+	scope := []string{orders, optional}
 	assertTables := func(snapshot *dbcatalog.Snapshot) {
 		t.Helper()
 		if len(snapshot.Tables) != 2 {
 			t.Fatalf("expected two requested tables, got %d", len(snapshot.Tables))
 		}
 		observed, absent := snapshot.Tables[0], snapshot.Tables[1]
-		if observed.Name != orders || !observed.Observed || !observed.Registered ||
+		if observed.Name != orders || !observed.Observed ||
 			len(observed.Columns) != 1 || observed.Columns[0].Name != "id" {
 			t.Fatalf("unexpected observed table: %+v", observed)
 		}
-		if absent.Name != optional || absent.Observed || absent.Registered || absent.Kind != nil ||
+		if absent.Name != optional || absent.Observed || absent.Kind != nil ||
 			len(absent.Columns) != 0 || len(absent.Indexes) != 0 || len(absent.Constraints) != 0 {
 			t.Fatalf("standalone sequence must remain unobserved: %+v", absent)
 		}

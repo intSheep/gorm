@@ -35,20 +35,20 @@ type PostgresSequence struct {
 // isolation and any DDL coordination. Inspection issues only SELECT statements
 // under the same limits as Inspect. It leaves the transaction open for the caller,
 // including when a query error requires the caller to roll it back.
-func InspectPostgresTx(ctx context.Context, tx *sql.Tx, namespace string, tables []TableSpec) (*Snapshot, error) {
+func InspectPostgresTx(ctx context.Context, tx *sql.Tx, namespace string, tableNames []string) (*Snapshot, error) {
 	if ctx == nil || tx == nil {
 		return nil, failure(InvalidInput, "input")
 	}
 	if !postgresIdent.MatchString(namespace) {
 		return nil, failure(InvalidInput, "namespace")
 	}
-	if err := validateTables(tables, postgresIdent); err != nil {
+	if err := validateTableNames(tableNames, postgresIdent); err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, inspectionTimeout)
 	defer cancel()
 
-	c := newCapture(ctx, tx, Postgres, namespace, tables)
+	c := newCapture(ctx, tx, Postgres, namespace, tableNames)
 	if err := c.checkActivePostgresNamespace(); err != nil {
 		return nil, err
 	}

@@ -211,12 +211,8 @@ func checkRecording(t *testing.T, state *recording) {
 	}
 }
 
-func sampleTables() []TableSpec {
-	return []TableSpec{
-		{Name: "custom_orders", Registered: true},
-		{Name: "custom_events", Registered: true},
-		{Name: "legacy_events", Registered: false},
-	}
+func sampleTables() []string {
+	return []string{"custom_orders", "custom_events", "legacy_events"}
 }
 
 func pgNamespaceStep(namespace string) queryStep {
@@ -280,14 +276,8 @@ func TestInspectPostgresPhysicalCatalogAndCanonicalOrder(t *testing.T) {
 	if len(snapshot.Tables) != 3 || snapshot.Namespace.Name != "MixedCase" || snapshot.Namespace.ID != "34" {
 		t.Fatalf("incomplete explicit scope: %+v", snapshot.Namespace)
 	}
-	registered := 0
-	for _, table := range snapshot.Tables {
-		if table.Registered {
-			registered++
-		}
-	}
-	if registered != 2 || findTable(t, snapshot, "legacy_events").Registered {
-		t.Fatal("registered closure/optional table flag lost")
+	if !findTable(t, snapshot, "custom_events").Observed || findTable(t, snapshot, "legacy_events").Observed {
+		t.Fatal("requested table observations changed")
 	}
 	for i, query := range state.queries {
 		if query.args[0].Value != "MixedCase" || strings.Contains(query.query, "MixedCase") {
@@ -378,12 +368,7 @@ func TestInspectPostgresRejectsBrokenConstraintReferences(t *testing.T) {
 }
 
 func TestInspectDMPreservesPhysicalTableNames(t *testing.T) {
-	callerTables := []TableSpec{
-		{Name: "Custom_Orders", Registered: true},
-		{Name: "CUSTOM_ORDERS", Registered: true},
-		{Name: "legacy_events"},
-		{Name: "CUSTOM_EVENTS", Registered: true},
-	}
+	callerTables := []string{"Custom_Orders", "CUSTOM_ORDERS", "legacy_events", "CUSTOM_EVENTS"}
 	steps := []queryStep{
 		{match: "SELECT SYS_CONTEXT", columns: 2, values: [][]driver.Value{{"APP_FIXTURE", "7"}}},
 		{match: "SELECT DB_MAGIC", columns: 2, values: [][]driver.Value{{"42", "7"}}},
@@ -402,17 +387,17 @@ func TestInspectDMPreservesPhysicalTableNames(t *testing.T) {
 	}
 	checkRecording(t, state)
 	table := findTable(t, snapshot, "Custom_Orders")
-	if !table.Registered || !table.Observed || len(table.Columns) != 1 || table.Columns[0].Name != "OrderID" {
+	if !table.Observed || len(table.Columns) != 1 || table.Columns[0].Name != "OrderID" {
 		t.Fatalf("mixed-case table did not keep its own catalog metadata: %+v", table)
 	}
 	uppercase := findTable(t, snapshot, "CUSTOM_ORDERS")
-	if !uppercase.Registered || !uppercase.Observed || len(uppercase.Columns) != 1 || uppercase.Columns[0].Name != "SUMMARY" {
+	if !uppercase.Observed || len(uppercase.Columns) != 1 || uppercase.Columns[0].Name != "SUMMARY" {
 		t.Fatalf("uppercase table did not keep its own catalog metadata: %+v", uppercase)
 	}
 	if *snapshot.Store.DMMagic != "42" || table.Columns[0].Nullable != nil || table.Columns[0].Default != nil || table.Indexes[0].Valid != nil || table.Constraints[0].Definition != nil {
 		t.Fatal("unverified DM semantics were populated")
 	}
-	if legacy := findTable(t, snapshot, "legacy_events"); legacy.Registered || !legacy.Observed {
+	if legacy := findTable(t, snapshot, "legacy_events"); !legacy.Observed {
 		t.Fatal("optional lowercase DM table was not observed with its exact spelling")
 	}
 	for _, feature := range []string{"columns.default", "columns.identity", "indexes.expressions", "indexes.predicate", "indexes.valid", "constraints.columns"} {
@@ -433,7 +418,7 @@ func TestInspectDMPreservesPhysicalTableNames(t *testing.T) {
 			t.Fatalf("DM relation metadata query %d is not scoped to observed table kinds", i)
 		}
 		for j, name := range expectedNames {
-			if callerTables[j].Name != name || query.args[j+1].Value != name || strings.Contains(query.query, name) {
+			if callerTables[j] != name || query.args[j+1].Value != name || strings.Contains(query.query, name) {
 				t.Fatalf("DM catalog query %d did not bind %q exactly: %#v", i, name, query.args)
 			}
 		}
@@ -444,15 +429,15 @@ func TestInspectDMPreservesPhysicalTableNames(t *testing.T) {
 }
 
 func TestInspectRejectsInputsAndTablesBeforeOpeningConnection(t *testing.T) {
-	tooMany := make([]TableSpec, maxTablesPerInspect+1)
+	tooMany := make([]string, maxTablesPerInspect+1)
 	for i := range tooMany {
-		tooMany[i] = TableSpec{Name: fmt.Sprintf("t_%d", i), Registered: true}
+		tooMany[i] = fmt.Sprintf("t_%d", i)
 	}
 	for _, tc := range []struct {
 		name      string
 		dialect   Dialect
 		namespace string
-		tables    []TableSpec
+		tables    []string
 		code      ErrorCode
 	}{
 		{"empty_namespace", Postgres, "", sampleTables(), InvalidInput},
@@ -461,17 +446,17 @@ func TestInspectRejectsInputsAndTablesBeforeOpeningConnection(t *testing.T) {
 		{"dm_lowercase_namespace", DM, "lowercase", sampleTables(), InvalidInput},
 		{"unsupported_dialect", Dialect("sqlite"), "scope", sampleTables(), UnsupportedDialect},
 		{"nil_tables", Postgres, "public", nil, InvalidInput},
-		{"empty_tables", Postgres, "public", []TableSpec{}, InvalidInput},
+		{"empty_tables", Postgres, "public", []string{}, InvalidInput},
 		{"too_many_tables", Postgres, "public", tooMany, InvalidInput},
-		{"empty_table_name", Postgres, "public", []TableSpec{{Name: ""}}, InvalidInput},
-		{"invalid_pg_table_name", Postgres, "public", []TableSpec{{Name: "a;DROP TABLE x"}}, InvalidInput},
-		{"dotted_table_name", Postgres, "public", []TableSpec{{Name: "public.orders"}}, InvalidInput},
-		{"leading_digit_table_name", Postgres, "public", []TableSpec{{Name: "1orders"}}, InvalidInput},
-		{"oversized_pg_table_name", Postgres, "public", []TableSpec{{Name: strings.Repeat("a", 64)}}, InvalidInput},
-		{"oversized_dm_table_name", DM, "APP", []TableSpec{{Name: strings.Repeat("A", 129)}}, InvalidInput},
-		{"duplicate_pg_tables", Postgres, "public", []TableSpec{{Name: "orders"}, {Name: "orders"}}, InvalidInput},
-		{"leading_underscore_dm_table_name", DM, "APP", []TableSpec{{Name: "_orders"}}, InvalidInput},
-		{"duplicate_dm_tables", DM, "APP", []TableSpec{{Name: "Orders"}, {Name: "Orders"}}, InvalidInput},
+		{"empty_table_name", Postgres, "public", []string{""}, InvalidInput},
+		{"invalid_pg_table_name", Postgres, "public", []string{"a;DROP TABLE x"}, InvalidInput},
+		{"dotted_table_name", Postgres, "public", []string{"public.orders"}, InvalidInput},
+		{"leading_digit_table_name", Postgres, "public", []string{"1orders"}, InvalidInput},
+		{"oversized_pg_table_name", Postgres, "public", []string{strings.Repeat("a", 64)}, InvalidInput},
+		{"oversized_dm_table_name", DM, "APP", []string{strings.Repeat("A", 129)}, InvalidInput},
+		{"duplicate_pg_tables", Postgres, "public", []string{"orders", "orders"}, InvalidInput},
+		{"leading_underscore_dm_table_name", DM, "APP", []string{"_orders"}, InvalidInput},
+		{"duplicate_dm_tables", DM, "APP", []string{"Orders", "Orders"}, InvalidInput},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			db, state := recordDB(t, nil)

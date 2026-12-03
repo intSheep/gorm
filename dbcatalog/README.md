@@ -1,6 +1,6 @@
 # Generic bounded physical catalog inspection
 
-`Inspect(ctx, db, dialect, namespace, tables)` is a pure-stdlib, read-only
+`Inspect(ctx, db, dialect, namespace, tableNames)` is a pure-stdlib, read-only
 observational foundation for inspecting an explicit set of tables inside a
 PostgreSQL 12+ or DM schema. It is **not** a full-database crawler, schema
 admission decision, managed readiness check, migration, or schema-use guard.
@@ -15,7 +15,7 @@ AutoMigrate, patch registry, lock allocation, repair or business-row reads.
 queries, closes every result set, and returns the connection to the caller's
 pool. It does not construct, replace or close that pool.
 
-`InspectPostgresTx(ctx, tx, namespace, tables)` uses a transaction supplied by
+`InspectPostgresTx(ctx, tx, namespace, tableNames)` uses a transaction supplied by
 the caller. The caller sets the transaction's active schema to the requested
 namespace, chooses its isolation, and coordinates concurrent DDL if needed.
 The function verifies `current_schema()`, issues fixed `SELECT` queries, and
@@ -29,10 +29,11 @@ preserves exact case; accepted identifiers are ASCII identifiers up to 63
 bytes. DM requires an explicit uppercase namespace up to 128 bytes and verifies
 the current schema. DM table names preserve the exact catalog spelling, including
 case. They start with an ASCII letter and may contain ASCII letters, digits,
-and underscores up to 128 bytes. Exact duplicate names are rejected before
-opening a connection. No identifier is interpolated into SQL: namespace and the
-explicit table scope are bound values. Identifiers outside those forms, empty
-table lists, and implicit/search-path namespace selection are unsupported.
+and underscores up to 128 bytes. Both functions take table names as a `[]string`
+and return one table observation per requested name. Exact duplicate names are
+rejected before catalog queries. The namespace and table names are bound values.
+Identifiers outside those forms, empty table lists, and implicit/search-path
+namespace selection are unsupported.
 
 Collection has a 30-second overall timeout (an earlier caller deadline wins),
 at most 256 tables per call, 4096 rows per query, and an 8 MiB aggregate
